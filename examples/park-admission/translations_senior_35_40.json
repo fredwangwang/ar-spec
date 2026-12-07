@@ -1,0 +1,40 @@
+{
+  "translations": [
+    {
+      "translator_id": "translator_1",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "No, $35.40 is not enough for a senior visiting in the low season.",
+          "premise": "(and (= ageClass SENIOR) isLowSeason (= totalAdmissionFund 35.4))",
+          "conclusion": "(not isEntryAllowed)"
+        }
+      ]
+    },
+    {
+      "translator_id": "translator_2",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "No, $35.40 is not enough for a senior visiting in the low season.",
+          "premise": "(and isLowSeason (= ageClass SENIOR) (= totalAdmissionFund 35.4))",
+          "conclusion": "(not isEntryAllowed)"
+        }
+      ]
+    },
+    {
+      "translator_id": "translator_3",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "No, $35.40 is not enough for a senior visiting in the low season.",
+          "premise": "(and (= totalAdmissionFund 35.4) (= ageClass SENIOR) isLowSeason)",
+          "conclusion": "(not isEntryAllowed)"
+        }
+      ]
+    }
+  ]
+}

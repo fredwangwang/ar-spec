@@ -1,0 +1,231 @@
+{
+  "schema_version": "1.0",
+  "feature_name": "park-admission",
+  "source_spec": "arXiv:2511.09008 Section 3 (Park Admission Policy)",
+  "datatypes": [
+    {
+      "name": "AgeClass",
+      "values": ["CHILD", "ADULT", "SENIOR"],
+      "description": "Visitor age bracket (SENIOR means age > 65)"
+    }
+  ],
+  "variables": [
+    {
+      "name": "ageClass",
+      "type": "AgeClass",
+      "role": "input",
+      "description": "Age bracket of the park visitor"
+    },
+    {
+      "name": "isLowSeason",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the visit occurs during the low season"
+    },
+    {
+      "name": "totalAdmissionFund",
+      "type": "Real",
+      "role": "input",
+      "description": "Total USD budget available to the visitor"
+    },
+    {
+      "name": "creditUnit",
+      "type": "Int",
+      "role": "input",
+      "description": "Number of 5-credit packs purchased ($3 per pack, 5 credits = $5 admission value)"
+    },
+    {
+      "name": "baseFee",
+      "type": "Real",
+      "role": "derived",
+      "description": "Regular base admission fee ($50)"
+    },
+    {
+      "name": "admissionFee",
+      "type": "Real",
+      "role": "derived",
+      "description": "Seasonal admission fee before discounts"
+    },
+    {
+      "name": "discountRate",
+      "type": "Real",
+      "role": "derived",
+      "description": "Applicable discount fraction (0.0, 0.25, or 0.40)"
+    },
+    {
+      "name": "processingFee",
+      "type": "Real",
+      "role": "derived",
+      "description": "Flat $10 processing fee applied whenever a discount is used"
+    },
+    {
+      "name": "feeAfterDiscount",
+      "type": "Real",
+      "role": "derived",
+      "description": "Admission fee after discount and processing fee, before tax"
+    },
+    {
+      "name": "customerCredits",
+      "type": "Real",
+      "role": "derived",
+      "description": "Total credit value applied (5 credits per unit, $1 per credit)"
+    },
+    {
+      "name": "creditCost",
+      "type": "Real",
+      "role": "derived",
+      "description": "USD cost to purchase credit units ($3 per 5-credit unit)"
+    },
+    {
+      "name": "cashAmount",
+      "type": "Real",
+      "role": "derived",
+      "description": "Cash portion of admission fee after applying credits"
+    },
+    {
+      "name": "preTaxExpense",
+      "type": "Real",
+      "role": "derived",
+      "description": "Total pre-tax expense combining cash payment and credit purchase cost"
+    },
+    {
+      "name": "finalExpense",
+      "type": "Real",
+      "role": "derived",
+      "description": "Final total expense including 10% federal tax"
+    },
+    {
+      "name": "isEntryAllowed",
+      "type": "Bool",
+      "role": "output",
+      "description": "Whether the visitor's budget covers the final post-tax expense"
+    }
+  ],
+  "background_axioms": [
+    {
+      "id": "BA0",
+      "kind": "domain",
+      "description": "Regular base admission fee is $50",
+      "expr": "(= baseFee 50.0)"
+    },
+    {
+      "id": "BA1",
+      "kind": "domain",
+      "description": "Available funds and credit units are non-negative",
+      "expr": "(and (>= totalAdmissionFund 0.0) (>= creditUnit 0))"
+    },
+    {
+      "id": "BA2",
+      "kind": "domain",
+      "description": "Credits are purchased in increments of 5 ($1 value per credit, $0.60 cost per credit = $3 per unit)",
+      "expr": "(and (= customerCredits (* 5.0 (to_real creditUnit))) (= creditCost (* 3.0 (to_real creditUnit))))"
+    },
+    {
+      "id": "BA3",
+      "kind": "domain",
+      "description": "Credits can cover at most 50% of feeAfterDiscount",
+      "expr": "(<= (* 2.0 customerCredits) feeAfterDiscount)"
+    }
+  ],
+  "rules": [
+    {
+      "id": "AC1_1",
+      "requirement_ref": "1.1",
+      "ears_pattern": "state-driven",
+      "description": "WHILE in low season, THE PricingEngine SHALL set admissionFee to 75% of baseFee.",
+      "guard": "isLowSeason",
+      "postcondition": "(= admissionFee (* 0.75 baseFee))",
+      "scope_group": "season"
+    },
+    {
+      "id": "AC1_2",
+      "requirement_ref": "1.2",
+      "ears_pattern": "state-driven",
+      "description": "WHILE in regular season, THE PricingEngine SHALL set admissionFee to 100% of baseFee.",
+      "guard": "(not isLowSeason)",
+      "postcondition": "(= admissionFee baseFee)",
+      "scope_group": "season"
+    },
+    {
+      "id": "AC2_1",
+      "requirement_ref": "2.1",
+      "ears_pattern": "complex",
+      "description": "WHILE ageClass is SENIOR and no credits are used, THE PricingEngine SHALL apply a 40% discount.",
+      "guard": "(and (= ageClass SENIOR) (= creditUnit 0))",
+      "postcondition": "(= discountRate 0.4)",
+      "scope_group": "discount"
+    },
+    {
+      "id": "AC2_2",
+      "requirement_ref": "2.2",
+      "ears_pattern": "complex",
+      "description": "WHILE ageClass is SENIOR and credits are used, THE PricingEngine SHALL cap the discount at 25%.",
+      "guard": "(and (= ageClass SENIOR) (> creditUnit 0))",
+      "postcondition": "(= discountRate 0.25)",
+      "scope_group": "discount"
+    },
+    {
+      "id": "AC2_3",
+      "requirement_ref": "2.3",
+      "ears_pattern": "state-driven",
+      "description": "WHILE ageClass is not SENIOR, THE PricingEngine SHALL apply a 0% discount.",
+      "guard": "(not (= ageClass SENIOR))",
+      "postcondition": "(= discountRate 0.0)",
+      "scope_group": "discount"
+    },
+    {
+      "id": "AC3_1",
+      "requirement_ref": "3.1",
+      "ears_pattern": "state-driven",
+      "description": "WHILE discountRate > 0, THE PricingEngine SHALL charge a $10 flat discount processing fee.",
+      "guard": "(> discountRate 0.0)",
+      "postcondition": "(= processingFee 10.0)",
+      "scope_group": "processing"
+    },
+    {
+      "id": "AC3_2",
+      "requirement_ref": "3.2",
+      "ears_pattern": "state-driven",
+      "description": "WHILE discountRate <= 0, THE PricingEngine SHALL charge $0 processing fee.",
+      "guard": "(<= discountRate 0.0)",
+      "postcondition": "(= processingFee 0.0)",
+      "scope_group": "processing"
+    },
+    {
+      "id": "AC4_1",
+      "requirement_ref": "4.1",
+      "ears_pattern": "ubiquitous",
+      "description": "THE PricingEngine SHALL compute feeAfterDiscount, cashAmount, preTaxExpense, and 10%-taxed finalExpense.",
+      "guard": "true",
+      "postcondition": "(and (= feeAfterDiscount (+ (* admissionFee (- 1.0 discountRate)) processingFee)) (= cashAmount (- feeAfterDiscount customerCredits)) (= preTaxExpense (+ cashAmount creditCost)) (= finalExpense (* 1.1 preTaxExpense)))"
+    },
+    {
+      "id": "AC4_2",
+      "requirement_ref": "4.2",
+      "ears_pattern": "ubiquitous",
+      "description": "THE PricingEngine SHALL allow entry iff totalAdmissionFund >= finalExpense.",
+      "guard": "true",
+      "postcondition": "(= isEntryAllowed (>= totalAdmissionFund finalExpense))"
+    }
+  ],
+  "completeness_scopes": [
+    {
+      "id": "CS_SEASON",
+      "description": "Every visit must match a seasonal pricing rule",
+      "precondition": "true",
+      "rule_ids": ["AC1_1", "AC1_2"]
+    },
+    {
+      "id": "CS_DISCOUNT",
+      "description": "Every visitor/credit combination must determine a discount rate",
+      "precondition": "true",
+      "rule_ids": ["AC2_1", "AC2_2", "AC2_3"]
+    },
+    {
+      "id": "CS_PROCESSING",
+      "description": "Every discount rate must determine a processing fee",
+      "precondition": "true",
+      "rule_ids": ["AC3_1", "AC3_2"]
+    }
+  ]
+}

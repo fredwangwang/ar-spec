@@ -1,0 +1,139 @@
+{
+  "schema_version": "1.0",
+  "feature_name": "buggy-refund-spec",
+  "source_spec": "examples/buggy-refund-spec/requirements.md",
+  "datatypes": [
+    {
+      "name": "DisruptionReason",
+      "values": ["NONE", "DENIED_BOARDING", "FLIGHT_CANCELLED"],
+      "description": "Reason a passenger flight was disrupted"
+    },
+    {
+      "name": "ProcessingTier",
+      "values": ["STANDARD", "EXPEDITED"],
+      "description": "Refund processing speed tier"
+    }
+  ],
+  "variables": [
+    {
+      "name": "didFlightOperate",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the scheduled flight operated"
+    },
+    {
+      "name": "didPassengerTravel",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the passenger boarded and traveled"
+    },
+    {
+      "name": "disruptionReason",
+      "type": "DisruptionReason",
+      "role": "input",
+      "description": "Disruption classification for the flight"
+    },
+    {
+      "name": "delayHours",
+      "type": "Int",
+      "role": "input",
+      "description": "Departure delay duration in hours"
+    },
+    {
+      "name": "isVip",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the passenger holds VIP status"
+    },
+    {
+      "name": "isRefundEligible",
+      "type": "Bool",
+      "role": "output",
+      "description": "Whether the passenger qualifies for a refund"
+    },
+    {
+      "name": "processingTier",
+      "type": "ProcessingTier",
+      "role": "output",
+      "description": "Assigned refund processing tier"
+    },
+    {
+      "name": "unusedLegacyFlag",
+      "type": "Bool",
+      "role": "input",
+      "description": "Legacy flag intentionally left unreferenced to test linter"
+    },
+    {
+      "name": "bagFee",
+      "type": "Real",
+      "role": "input",
+      "description": "Unconnected baggage fee variable creating a disjoint rule cluster"
+    }
+  ],
+  "background_axioms": [
+    {
+      "id": "BA0",
+      "kind": "domain",
+      "description": "Departure delay cannot be negative",
+      "expr": "(>= delayHours 0)"
+    }
+  ],
+  "rules": [
+    {
+      "id": "AC1_1",
+      "requirement_ref": "1.1",
+      "ears_pattern": "unwanted-event",
+      "description": "Broad rule: if flight operated and passenger did not travel, deny refund (unguarded exception -> vacuous conflict with AC1_2!)",
+      "guard": "(and didFlightOperate (not didPassengerTravel))",
+      "postcondition": "(not isRefundEligible)"
+    },
+    {
+      "id": "AC1_2",
+      "requirement_ref": "1.2",
+      "ears_pattern": "event-driven",
+      "description": "Exception: if denied boarding, approve refund (conflicts with AC1_1 when flightOperated and not didPassengerTravel)",
+      "guard": "(= disruptionReason DENIED_BOARDING)",
+      "postcondition": "isRefundEligible"
+    },
+    {
+      "id": "AC1_3",
+      "requirement_ref": "1.3",
+      "ears_pattern": "unwanted-event",
+      "description": "If delayed >= 5 hours and did not travel and flight did not operate, approve refund",
+      "guard": "(and (>= delayHours 5) (not didFlightOperate) (not didPassengerTravel))",
+      "postcondition": "isRefundEligible"
+    },
+    {
+      "id": "AC2_1",
+      "requirement_ref": "2.1",
+      "ears_pattern": "unwanted-event",
+      "description": "Dead rule: guard (< delayHours 0) contradicts BA0 (>= delayHours 0)",
+      "guard": "(< delayHours 0)",
+      "postcondition": "(not isRefundEligible)"
+    },
+    {
+      "id": "AC3_1",
+      "requirement_ref": "3.1",
+      "ears_pattern": "state-driven",
+      "description": "VIP passengers receive expedited processing (non-VIPs left under-specified -> non-deterministic output!)",
+      "guard": "isVip",
+      "postcondition": "(= processingTier EXPEDITED)"
+    },
+    {
+      "id": "AC9_1",
+      "requirement_ref": "9.1",
+      "ears_pattern": "state-driven",
+      "description": "Isolated rule creating a disjoint cluster (linter warning)",
+      "guard": "(> bagFee 0.0)",
+      "postcondition": "(>= bagFee 1.0)"
+    }
+  ],
+  "completeness_scopes": [
+    {
+      "id": "CS_REFUND_DECISION",
+      "description": "Every non-traveling passenger scenario should have a defined refund rule",
+      "precondition": "(not didPassengerTravel)",
+      "rule_ids": ["AC1_1", "AC1_2", "AC1_3"]
+    }
+  ]
+}

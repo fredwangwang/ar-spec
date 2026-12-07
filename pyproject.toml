@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ar-spec"
+version = "0.1.0"
+description = "Neurosymbolic Automated Reasoning engine and Agent Skills for software specifications (EARS/INCOSE + Z3 + ARc PMC/AV)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "z3-solver>=4.13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+ar-verify-spec = "ar_spec.cli_verify_spec:main"
+ar-verify-claim = "ar_spec.cli_verify_claim:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
