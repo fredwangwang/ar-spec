@@ -35,7 +35,7 @@ AC_LINE_RE = re.compile(
     r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:AC)?(\d+(?:\.\d+)?)\.?(?:\*\*)?[:\s]+(.+)$"
 )
 GLOSSARY_BULLET_RE = re.compile(
-    r"^\s*[-*]\s+\*\*([^*]+)\*\*\s*(?:[:\u2014\-]|$)"
+    r"^\s*[-*]\s+(?:\*\*([^*]+)\*\*|`([^`]+)`)\s*(?:[:\u2014\-(]|$)"
 )
 GLOSSARY_TABLE_RE = re.compile(r"^\s*\|\s*\*?\*?([A-Za-z0-9_\- ]+?)\*?\*?\s*\|")
 
@@ -79,7 +79,8 @@ def _extract_glossary_terms(lines: list[str]) -> tuple[bool, set[str]]:
 
         m_bullet = GLOSSARY_BULLET_RE.match(line)
         if m_bullet:
-            terms.add(_normalize_term(m_bullet.group(1)))
+            term = m_bullet.group(1) or m_bullet.group(2)
+            terms.add(_normalize_term(term))
             continue
         m_table = GLOSSARY_TABLE_RE.match(line)
         if m_table:
@@ -185,6 +186,7 @@ def lint_markdown_spec(text: str) -> dict[str, Any]:
         )
 
     in_ac_block = False
+    in_requirements_section = False
     in_code_fence = False
     ac_count = 0
 
@@ -199,8 +201,16 @@ def lint_markdown_spec(text: str) -> dict[str, Any]:
         if re.match(r"^#{2,4}\s+Acceptance Criteria\b", stripped, re.IGNORECASE):
             in_ac_block = True
             continue
+        if re.match(r"^##\s+", stripped):
+            if re.match(r"^##\s+Requirements?\b", stripped, re.IGNORECASE):
+                in_requirements_section = True
+                in_ac_block = True
+            else:
+                in_requirements_section = False
+                in_ac_block = False
+            continue
         if re.match(r"^#{1,4}\s+", stripped):
-            if re.match(r"^###\s+Requirement\b", stripped, re.IGNORECASE):
+            if re.match(r"^###\s+Requirement\b", stripped, re.IGNORECASE) or in_requirements_section:
                 in_ac_block = True
             else:
                 in_ac_block = False

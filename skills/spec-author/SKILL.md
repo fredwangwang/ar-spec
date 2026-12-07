@@ -48,10 +48,10 @@ Never write a broad rule in Section 1 ("If the flight operated and passenger did
 - **One thought per criterion**: split compound multi-`SHALL` requirements into separate numbered ACs.
 
 ### 5. Lint and Fix Before Handoff
-Run the zero-dependency linter script on the spec file:
+Run the zero-dependency linter script bundled in this skill directory (`<skill-dir>` = the directory containing this `SKILL.md`, e.g., `.agents/skills/spec-author`):
 
 ```bash
-python3 skills/spec-author/scripts/lint_spec.py <path/to/requirements.md>
+python3 <skill-dir>/scripts/lint_spec.py <path/to/requirements.md>
 ```
 
 - Fix all `error` diagnostics (missing Glossary, malformed EARS pattern, clause order violations, multiple `SHALL`s).

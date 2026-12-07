@@ -18,10 +18,15 @@ Read [spec-model-schema.md](./references/spec-model-schema.md) for the exact `sp
 
 ## Running the Verification Engine
 
-All subcommands run via `uv run --with z3-solver` (or plain `python3` if `z3-solver` is installed in the active environment):
+Run either the installed CLI (`ar-verify-spec`, installed via `uv tool install` / `pip install`) or the wrapper script bundled in this skill directory (`<skill-dir>` = the directory containing this `SKILL.md`, e.g., `.agents/skills/spec-formalize-verify`):
 
 ```bash
-uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py <subcommand> ...
+# If ar-spec is installed (recommended for copied skills):
+ar-verify-spec <subcommand> ...
+
+# Or via the bundled wrapper (auto-detects local repo src, active venv, or ar-verify-spec CLI):
+python3 <skill-dir>/scripts/verify_spec.py <subcommand> ...
+# (If symlinked from a local clone without a global install, prefix with: uv run --with z3-solver)
 ```
 
 ## Choose Your Mode
@@ -37,18 +42,18 @@ Use when an existing PRD, RFC, policy document, or EARS `requirements.md` is the
    - Define `completeness_scopes` grouping rules that must collectively cover a decision domain (so Requirement 1 rules don't mask missing cases in Requirement 2).
 2. **Syntax & Static Lint Self-Repair Loop**:
    ```bash
-   uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py lint <chunk_or_model.json>
+   python3 <skill-dir>/scripts/verify_spec.py lint <chunk_or_model.json>
    ```
    - Fix all `error` items (`qf-nira-violation`, `undeclared-symbol`, `z3-compile-error`) until `"ok": true`.
    - Investigate `warning` items (`unused-variable`, `unused-datatype`, `disjoint-rule-sets` — disjoint clusters often reveal un-unified synonyms!).
 3. **Unify Chunks (if multi-span)**:
    ```bash
-   uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py unify chunk_1.json chunk_2.json -o spec_model.json
+   python3 <skill-dir>/scripts/verify_spec.py unify chunk_1.json chunk_2.json -o spec_model.json
    ```
    - Review `synonym_candidates` in the output. Re-run with `--alias oldVar=canonicalVar` to merge semantically identical variables across chunks.
 4. **Run Sound Z3 Verification**:
    ```bash
-   uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py verify spec_model.json \
+   python3 <skill-dir>/scripts/verify_spec.py verify spec_model.json \
      --check-determinism --smt2-out model.smt2 --markdown-out verification.md
    ```
    Inspect every finding:
@@ -59,8 +64,8 @@ Use when an existing PRD, RFC, policy document, or EARS `requirements.md` is the
    - `non_deterministic`: Same `shared_inputs` permits two distinct outputs (`outputs_a` vs `outputs_b`) — tighten under-specified postconditions.
 5. **Human-in-the-Loop Vetting (ARc §3.1)**:
    ```bash
-   uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py render-english spec_model.json -o model_english.md
-   uv run --with z3-solver python3 skills/spec-formalize-verify/scripts/verify_spec.py gen-tests spec_model.json -o symbolic_tests.json
+   python3 <skill-dir>/scripts/verify_spec.py render-english spec_model.json -o model_english.md
+   python3 <skill-dir>/scripts/verify_spec.py gen-tests spec_model.json -o symbolic_tests.json
    ```
    - Present `verification.md`, key rules from `model_english.md` (template-rendered, zero LLM hallucination), and interesting edge-case scenarios from `symbolic_tests.json` in plain language.
    - Ask the user to confirm intended behavior for every gap, conflict, or surprising symbolic test case.

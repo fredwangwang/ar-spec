@@ -54,5 +54,38 @@ uv run --with z3-solver --with pytest pytest -v
 
 ## Installing Skills in Agent Runtimes
 
-- **Antigravity**: Copy or symlink `skills/*` into `.agents/skills/` (or register paths in `.agents/skills.json`).
-- **Claude Code / Codex**: Copy or symlink `skills/*` into `~/.claude/skills/` or `.agents/skills/`.
+`spec-author` (`lint_spec.py`) is zero-dependency and works anywhere immediately. `spec-formalize-verify` and `spec-claim-verify` require the `ar-spec` Z3 engine.
+
+### 1. Install the `ar-spec` Engine (Recommended)
+
+Installing `ar-spec` exposes `ar-verify-spec` and `ar-verify-claim` globally so **copied** skills work in any project without needing a local clone:
+
+```bash
+# Install directly from GitHub via uv (recommended)
+uv tool install git+https://github.com/fredwangwang/ar-spec.git
+
+# Or from a local clone
+uv tool install .
+# Or into your active Python environment
+pip install .
+```
+
+### 2. Install Skills into Your Agent Runtime
+
+- **Antigravity** (project workspace):
+  ```bash
+  mkdir -p .agents/skills
+  # Copy skills into your project (requires Step 1):
+  cp -r /path/to/ar-spec/skills/* .agents/skills/
+
+  # Or symlink from a local clone (auto-resolves local src/ar_spec; Step 1 optional if using `uv run --with z3-solver`):
+  ln -s /path/to/ar-spec/skills/* .agents/skills/
+  ```
+- **Claude Code / Codex**:
+  ```bash
+  mkdir -p ~/.claude/skills   # or .agents/skills inside a project
+  cp -r /path/to/ar-spec/skills/* ~/.claude/skills/
+  # Or symlink: ln -s /path/to/ar-spec/skills/* ~/.claude/skills/
+  ```
+
+> **How the skill wrapper scripts work:** `scripts/verify_spec.py` and `scripts/verify_claim.py` automatically resolve the engine in order: local repo `src/ar_spec` (in-repo or symlinked) → active Python environment → installed `ar-verify-spec` / `ar-verify-claim` CLI (including `~/.local/bin`) → local repo `.venv`.

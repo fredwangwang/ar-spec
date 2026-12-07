@@ -17,10 +17,18 @@ Read [av-translation-protocol.md](./references/av-translation-protocol.md) for t
 
 ## Running the Claim Verifier
 
+Run either the installed CLI (`ar-verify-claim`, installed via `uv tool install` / `pip install`) or the wrapper script bundled in this skill directory (`<skill-dir>` = the directory containing this `SKILL.md`, e.g., `.agents/skills/spec-claim-verify`):
+
 ```bash
-uv run --with z3-solver python3 skills/spec-claim-verify/scripts/verify_claim.py \
+# If ar-spec is installed (recommended for copied skills):
+ar-verify-claim <spec_model.json> <translations.json> \
+  [--threshold 1.0 | 0.66 | --single-pass] [--export-proofs <proofs_dir>]
+
+# Or via the bundled wrapper (auto-detects local repo src, active venv, or ar-verify-claim CLI):
+python3 <skill-dir>/scripts/verify_claim.py \
   <spec_model.json> <translations.json> [--threshold 1.0 | 0.66 | --single-pass] \
   [--export-proofs <proofs_dir>]
+# (If symlinked from a local clone without a global install, prefix with: uv run --with z3-solver)
 ```
 
 ## Workflow
@@ -44,7 +52,7 @@ Pick the strictness level matching the stakes of the check (explicitly balancing
 
 ### 4. Run Z3 Semantic Equivalence & Verdict Evaluation
 ```bash
-uv run --with z3-solver python3 skills/spec-claim-verify/scripts/verify_claim.py \
+python3 <skill-dir>/scripts/verify_claim.py \
   spec_model.json translations.json --threshold 0.66 --export-proofs ./proofs
 ```
 The engine executes **ARc Algorithm 1** (`cf = |{T' | T' |= (P => C) ∧ T' |/= ¬P}| / k`) and evaluates the 7-class precedence hierarchy:
