@@ -1,0 +1,70 @@
+{
+  "translations": [
+    {
+      "translator_id": "t1",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "When an Enterprise customer sends an API request, CloudPulse grants UNLIMITED rate-limit tier.",
+          "premise": "(and ev_request (= accountPlan ENTERPRISE))",
+          "conclusion": "(= rateLimitTier UNLIMITED)"
+        },
+        {
+          "claim_text": "During a billing cycle, a PRO customer on monthly billing receives a 20% discount.",
+          "premise": "(and ev_billing_cycle (= accountPlan PRO) (not annualBilling))",
+          "conclusion": "(= discountPercent 20)"
+        },
+        {
+          "claim_text": "During a billing cycle, an ENTERPRISE customer receives a 25% discount.",
+          "premise": "(and ev_billing_cycle (= accountPlan ENTERPRISE))",
+          "conclusion": "(= discountPercent 25)"
+        }
+      ]
+    },
+    {
+      "translator_id": "t2",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "When an Enterprise customer sends an API request, CloudPulse grants UNLIMITED rate-limit tier.",
+          "premise": "(and (= accountPlan ENTERPRISE) ev_request)",
+          "conclusion": "(= rateLimitTier UNLIMITED)"
+        },
+        {
+          "claim_text": "During a billing cycle, a PRO customer on monthly billing receives a 20% discount.",
+          "premise": "(and (not annualBilling) ev_billing_cycle (= accountPlan PRO))",
+          "conclusion": "(= discountPercent 20)"
+        },
+        {
+          "claim_text": "During a billing cycle, an ENTERPRISE customer receives a 25% discount.",
+          "premise": "(and (= accountPlan ENTERPRISE) ev_billing_cycle)",
+          "conclusion": "(= discountPercent 25)"
+        }
+      ]
+    },
+    {
+      "translator_id": "t3",
+      "too_complex": false,
+      "untranslatable_spans": [],
+      "claims": [
+        {
+          "claim_text": "When an Enterprise customer sends an API request, CloudPulse grants UNLIMITED rate-limit tier.",
+          "premise": "(and ev_request (= accountPlan ENTERPRISE))",
+          "conclusion": "(= rateLimitTier UNLIMITED)"
+        },
+        {
+          "claim_text": "During a billing cycle, a PRO customer on monthly billing receives a 20% discount.",
+          "premise": "(and ev_billing_cycle (= accountPlan PRO) (not annualBilling))",
+          "conclusion": "(= discountPercent 20)"
+        },
+        {
+          "claim_text": "During a billing cycle, an ENTERPRISE customer receives a 25% discount.",
+          "premise": "(and ev_billing_cycle (= accountPlan ENTERPRISE))",
+          "conclusion": "(= discountPercent 25)"
+        }
+      ]
+    }
+  ]
+}

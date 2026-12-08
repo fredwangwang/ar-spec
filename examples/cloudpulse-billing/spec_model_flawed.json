@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0",
+  "feature_name": "cloudpulse-billing-and-rate-limit",
+  "source_spec": "requirements_clean.md",
+  "datatypes": [
+    {
+      "name": "Plan",
+      "values": ["FREE", "PRO", "ENTERPRISE"],
+      "description": "Subscription plan tier"
+    },
+    {
+      "name": "RateLimitTier",
+      "values": ["THROTTLED", "STANDARD", "TRIAL_BOOST", "UNLIMITED"],
+      "description": "Assigned API rate-limit tier"
+    }
+  ],
+  "variables": [
+    {
+      "name": "ev_request",
+      "type": "Bool",
+      "role": "event",
+      "description": "An API request arrives"
+    },
+    {
+      "name": "ev_billing_cycle",
+      "type": "Bool",
+      "role": "event",
+      "description": "The billing cycle runs"
+    },
+    {
+      "name": "accountPlan",
+      "type": "Plan",
+      "role": "input",
+      "description": "Account subscription plan"
+    },
+    {
+      "name": "pastDueDays",
+      "type": "Int",
+      "role": "input",
+      "description": "Number of days the account invoice is past due"
+    },
+    {
+      "name": "trialDaysRemaining",
+      "type": "Int",
+      "role": "input",
+      "description": "Number of days remaining in the free trial"
+    },
+    {
+      "name": "annualBilling",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the subscription is billed annually"
+    },
+    {
+      "name": "isSuspended",
+      "type": "Bool",
+      "role": "input",
+      "description": "Whether the account is administratively suspended"
+    },
+    {
+      "name": "rateLimitTier",
+      "type": "RateLimitTier",
+      "role": "output",
+      "description": "Assigned API rate-limit tier"
+    },
+    {
+      "name": "overdueNoticeSent",
+      "type": "Bool",
+      "role": "output",
+      "description": "Whether an overdue notice is sent to the account owner"
+    },
+    {
+      "name": "discountPercent",
+      "type": "Int",
+      "role": "output",
+      "description": "Percentage discount applied to the subscription invoice"
+    },
+    {
+      "name": "requestBlocked",
+      "type": "Bool",
+      "role": "output",
+      "description": "Whether incoming API requests are blocked"
+    }
+  ],
+  "background_axioms": [
+    {
+      "id": "BA0",
+      "kind": "domain",
+      "description": "pastDueDays is non-negative",
+      "expr": "(>= pastDueDays 0)"
+    },
+    {
+      "id": "BA1",
+      "kind": "domain",
+      "description": "trialDaysRemaining is between 0 and 14 inclusive",
+      "expr": "(and (>= trialDaysRemaining 0) (<= trialDaysRemaining 14))"
+    },
+    {
+      "id": "BA2",
+      "kind": "domain",
+      "description": "discountPercent is between 0 and 50 inclusive",
+      "expr": "(and (>= discountPercent 0) (<= discountPercent 50))"
+    },
+    {
+      "id": "BA3",
+      "kind": "mutual_exclusion",
+      "description": "Primary events are mutually exclusive per evaluation step",
+      "expr": "(not (and ev_request ev_billing_cycle))"
+    }
+  ],
+  "rules": [
+    {
+      "id": "AC1_1",
+      "requirement_ref": "1.1",
+      "ears_pattern": "event-driven",
+      "description": "WHEN a request arrives and accountPlan equals ENTERPRISE, THE BillingEngine SHALL assign rateLimitTier to UNLIMITED.",
+      "guard": "(and ev_request (= accountPlan ENTERPRISE))",
+      "postcondition": "(= rateLimitTier UNLIMITED)",
+      "scope_group": "rate-limit"
+    },
+    {
+      "id": "AC1_2",
+      "requirement_ref": "1.2",
+      "ears_pattern": "event-driven",
+      "description": "WHEN a request arrives and pastDueDays >= 7, THE BillingEngine SHALL assign rateLimitTier to THROTTLED.",
+      "guard": "(and ev_request (>= pastDueDays 7))",
+      "postcondition": "(= rateLimitTier THROTTLED)",
+      "scope_group": "rate-limit"
+    },
+    {
+      "id": "AC1_3",
+      "requirement_ref": "1.3",
+      "ears_pattern": "event-driven",
+      "description": "WHEN a request arrives and pastDueDays >= 7, THE BillingEngine SHALL send an overdue notice.",
+      "guard": "(and ev_request (>= pastDueDays 7))",
+      "postcondition": "overdueNoticeSent",
+      "scope_group": "overdue-notice"
+    },
+    {
+      "id": "AC1_4",
+      "requirement_ref": "1.4",
+      "ears_pattern": "event-driven",
+      "description": "WHEN a request arrives and accountPlan equals FREE and pastDueDays < 7, THE BillingEngine SHALL assign rateLimitTier to STANDARD.",
+      "guard": "(and ev_request (= accountPlan FREE) (< pastDueDays 7))",
+      "postcondition": "(= rateLimitTier STANDARD)",
+      "scope_group": "rate-limit"
+    },
+    {
+      "id": "AC1_5",
+      "requirement_ref": "1.5",
+      "ears_pattern": "event-driven",
+      "description": "WHEN a request arrives and trialDaysRemaining > 30, THE BillingEngine SHALL assign rateLimitTier to TRIAL_BOOST.",
+      "guard": "(and ev_request (> trialDaysRemaining 30))",
+      "postcondition": "(= rateLimitTier TRIAL_BOOST)",
+      "scope_group": "rate-limit"
+    },
+    {
+      "id": "AC2_1",
+      "requirement_ref": "2.1",
+      "ears_pattern": "event-driven",
+      "description": "WHEN billing cycle runs and accountPlan equals PRO and annualBilling is true, THE BillingEngine SHALL set discountPercent to 20.",
+      "guard": "(and ev_billing_cycle (= accountPlan PRO) annualBilling)",
+      "postcondition": "(= discountPercent 20)",
+      "scope_group": "discount"
+    },
+    {
+      "id": "AC2_2",
+      "requirement_ref": "2.2",
+      "ears_pattern": "event-driven",
+      "description": "WHEN billing cycle runs and accountPlan equals ENTERPRISE, THE BillingEngine SHALL set discountPercent to at least 25.",
+      "guard": "(and ev_billing_cycle (= accountPlan ENTERPRISE))",
+      "postcondition": "(>= discountPercent 25)",
+      "scope_group": "discount"
+    },
+    {
+      "id": "AC3_1",
+      "requirement_ref": "3.1",
+      "ears_pattern": "complex",
+      "description": "WHILE accountPlan equals FREE, IF isSuspended is true, THEN THE QuotaService SHALL set requestBlocked to true.",
+      "guard": "(and (= accountPlan FREE) isSuspended)",
+      "postcondition": "requestBlocked",
+      "scope_group": "suspension"
+    }
+  ],
+  "completeness_scopes": [
+    {
+      "id": "CS_RATE_LIMIT",
+      "description": "Every arriving request must match a rate-limit tier assignment rule",
+      "precondition": "ev_request",
+      "rule_ids": ["AC1_1", "AC1_2", "AC1_4", "AC1_5"]
+    },
+    {
+      "id": "CS_DISCOUNT",
+      "description": "Every billing cycle must match a discount rule",
+      "precondition": "ev_billing_cycle",
+      "rule_ids": ["AC2_1", "AC2_2"]
+    }
+  ]
+}

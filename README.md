@@ -99,6 +99,14 @@ flowchart TD
     P6 -->|"sat (both C and ¬C possible)"| V7["SATISFIABLE<br/>Return supporting + counterexample scenarios,<br/>differentiating_variables & .smt2 witnesses"]
 ```
 
+## Examples
+
+| Example | Path | Demonstrates |
+|---|---|---|
+| **CloudPulse Billing & Rate-Limit** | [examples/cloudpulse-billing/README.md](examples/cloudpulse-billing/README.md) | Full end-to-end 3-skill walkthrough: flawed PRD → EARS cleanup → Z3 catches dead rule, conflict, 8 gaps, & non-determinism → fixed deterministic spec → `SATISFIABLE` / `INVALID` / `VALID` claim proofs. |
+| **Buggy Airline Refund Spec** | [examples/buggy-refund-spec/](examples/buggy-refund-spec/) | Minimal spec showing how a globally `sat` model still hides vacuous conflict, dead rule, completeness gap, and non-determinism. |
+| **Park Admission Policy (ARc §3)** | [examples/park-admission/](examples/park-admission/) | Reproduces the `arXiv:2511.09008` §3 benchmark (`creditUnit=3` → \$35.3375 ≤ \$35.40). |
+
 ## Quickstart
 
 Requires Python 3.11+ and `uv` (or `z3-solver` installed in Python):
