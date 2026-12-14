@@ -25,100 +25,76 @@ A 4-skill neurosymbolic **Automated Reasoning** suite for software specification
 | **`spec-claim-verify`** | [skills/spec-claim-verify/SKILL.md](skills/spec-claim-verify/SKILL.md) | Verify downstream natural-language claims (design docs, compliance explanations, Q&A) against a vetted `spec_model.json` via ARc Algorithm 1 redundant translation equivalence (with isolated per-translator compilation) + 7-class verdicts + proof export ([verify_claim.py](skills/spec-claim-verify/scripts/verify_claim.py)). |
 | **`spec-code-test`** | [skills/spec-code-test/SKILL.md](skills/spec-code-test/SKILL.md) | Bridge a vetted `spec_model.json` to **real implementation code** in any language: generate Z3 conformance vectors (rule activations, guard negations, enum coverage, adaptive numeric boundaries), scaffold `pytest` suites, and verify actual code execution traces against the Z3 policy oracle ([test_conformance.py](skills/spec-code-test/scripts/test_conformance.py)). |
 
-## Workflow: Skills Usage Order
+## Workflow: How the 4 Skills Fit Together
 
 ```mermaid
-flowchart TD
-    Start["Rough PRD / RFC / Feature Idea"] --> Mode{"Starting Point?"}
-
-    Mode -->|"Spec-First (Default)"| S1["1. spec-author<br/>Glossary + Atomic EARS + INCOSE<br/>Run lint_spec.py until 0 errors"]
-    S1 --> ReqDoc["Clean requirements.md"]
-    ReqDoc --> S2["2. spec-formalize-verify<br/>Autoformalize -> spec_model.json<br/>lint -> unify -> Z3 verify"]
-
-    Mode -->|"Model-First (Greenfield Critical)"| M1["1. spec-formalize-verify<br/>Author spec_model.json directly<br/>lint -> Z3 verify until passed"]
-    M1 --> M2["render-english -> spec-author<br/>Draft traceable requirements.md"]
-    M2 --> Vetted
-
-    S2 --> Vet{"Z3 Passed &<br/>Human Vetted?"}
-    Vet -->|"Issues / Ambiguities Found"| Fix["Inspect verification.md,<br/>model_english.md & symbolic_tests.json<br/>Back-patch requirements.md + spec_model.json"]
-    Fix --> S2
-    Vet -->|"Yes (passed: true)"| Vetted["Vetted Formal Artifact<br/>spec_model.json + model.smt2"]
-
-    Vetted --> S3["3. spec-claim-verify (NL Docs / Q&A)<br/>Check Design Docs / Policy Q&A<br/>k-way translation -> ARc Alg. 1 Z3 Verdict"]
-    Downstream["Downstream Claim / Design / Q&A"] --> S3
-    S3 --> ClaimRes{"Verdict?"}
-    ClaimRes -->|"VALID"| Done["Proven Compliant<br/>(Rule Citations + .smt2 Proofs)"]
-    ClaimRes -->|"INVALID / SATISFIABLE"| Refine["Revise Claim or Design<br/>using Unsat Core / Differentiating Vars"]
-    Refine --> S3
-    ClaimRes -->|"IMPOSSIBLE /<br/>NO_TRANSLATIONS /<br/>TRANSLATION_AMBIGUOUS"| ModelCheck["Clarify Claim or Update<br/>spec_model.json Schema"]
-    ModelCheck --> S2
-
-    Vetted --> S4["4. spec-code-test (Real Code)<br/>Generate Z3 Conformance Vectors + pytest / Harness<br/>Verify Actual Outputs via Z3 Formal Oracle"]
-    RealCode["Implementation Code<br/>(Python / TS / Go / Java / Rust)"] --> S4
-    S4 --> CodeRes{"Oracle Verdict?"}
-    CodeRes -->|"PASS"| CodeDone["Code Conforms to Spec<br/>(Checked-in CI Conformance Suite)"]
-    CodeRes -->|"FAIL"| CodeFix["Inspect Violated Rules (Unsat Core)<br/>& Expected Witness -> Fix Code / Adapter"]
-    CodeFix --> S4
+flowchart LR
+    PRD["Rough PRD / RFC"] --> S1["1. spec-author<br/>Clean EARS Spec"]
+    S1 --> S2["2. spec-formalize-verify<br/>Z3 Verification"]
+    S2 --> Model(["Vetted spec_model.json"])
+    Model --> S3["3. spec-claim-verify<br/>Verify Docs & Q&A"]
+    Model --> S4["4. spec-code-test<br/>Test Real Code"]
 ```
+
+- **Default (Spec-First):** Clean up a PRD with `spec-author` → formalize & verify with `spec-formalize-verify` until `passed: true` → reuse the vetted `spec_model.json` to prove downstream docs/Q&A (`spec-claim-verify`) and test real code (`spec-code-test`).
+- **Greenfield (Model-First):** Author `spec_model.json` directly in step 2, verify it with Z3, then generate readable requirements via `render-english`.
+- **Feedback Loop:** Any Z3 conflict, gap, or conformance failure produces concrete counterexamples and rule citations so you can fix the spec, claim, or code directly.
 
 ## Sound Z3 Verification Checks
 
 Naive SMT-based spec checkers commonly suffer from three mathematical pitfalls:
 1. **Vacuous consistency**: running bare `(check-sat)` on `(=> guard post)` trivially passes by setting all triggers/guards to `false`.
-2. **Always-`unsat` completeness**: appending `(assert (not (or AC1 AC2 ...)))` to a file where `AC1, AC2, ...` are already asserted `true` is mathematically guaranteed to return `unsat` ("complete!") on every satisfiable model.
+2. **Always-`unsat` completeness**: appending `(assert (not (or AC1 AC2 ...)))` to a file where `AC1, AC2, ...` are already asserted `true` always returns `unsat` ("complete!") on every satisfiable model.
 3. **Missing pairwise conflict checks**: assuming `(check-sat)` returning `sat` implies zero conflicts misses overlapping guards with incompatible postconditions.
 
-`ar_spec` addresses all three with native Z3 Python API checks:
-- **Background axiom & full model consistency** with minimal **unsat cores**,
-- **Per-rule non-vacuity** (dead-rule detection `sat(BA ∧ G_i)` + firing consistency `sat(BA ∧ G_i ∧ AllRules)`),
-- **Pairwise guard overlap, postcondition conflict** (`unsat(BA ∧ Ubiquitous ∧ G_i ∧ G_j ∧ P_i ∧ P_j)` with concrete input witness + unsat core, including indirect conflicts via ubiquitous invariants), and **subsumption**,
-- **Scoped guard completeness** (`BA ∧ UpstreamRules ∧ scope.pre ∧ ¬(∨ G_i)`) with **threshold-region blocking clauses** to enumerate structurally distinct gaps (avoiding duplicate integer points like `delayHours = 0, 1, 2, 3`),
-- **Output determinism / under-specification detection** (`Model(in, out) ∧ Model(in, out') ∧ out ≠ out'`).
-
-### What Spec Verification Does (`verify_spec.py verify`)
+### 1. Spec Verification (`ar-verify-spec verify`)
 
 ```mermaid
-flowchart TD
-    In["spec_model.json"] --> Gate0["Gate 0: Static & Z3 Lint<br/>QF_NIRA grammar, declared symbols, Z3 types"]
-    Gate0 -->|"Errors"| FailLint["Exit 2: lint_failed"]
-    Gate0 -->|"OK"| C1["Check 1: Background Axiom Consistency<br/>sat(BA)"]
-
-    C1 -->|"unsat"| Core1["Report axiom_unsat_core<br/>(Stop: domain axioms contradict)"]
-    C1 -->|"sat"| C2["Check 2: Full Model Consistency<br/>sat(BA ∧ AllRules) + unsat core"]
-
-    C2 --> C3["Check 3: Per-Rule Non-Vacuity (for each Rule i)<br/>1. sat(BA ∧ G_i) -> Dead Rules<br/>2. sat(BA ∧ G_i ∧ AllRules) -> Contradicted Rules"]
-    C3 --> C4["Check 4: Pairwise Interactions (for each pair i, j)<br/>If sat(BA ∧ G_i ∧ G_j):<br/>- unsat(... ∧ P_i ∧ P_j) -> Conflict + Witness + Core<br/>- G_i ⊆ G_j ∧ P_j => P_i -> Subsumed Rule<br/>- Else -> Benign Overlap"]
-    C4 --> C5["Check 5: Scoped Guard Completeness<br/>Loop sat(BA ∧ scope.pre ∧ ¬(∨ G_i))<br/>Add input-projected blocking clauses<br/>-> Enumerate Distinct Completeness Gaps"]
-    C5 --> C6["Check 6: Output Determinism (--check-determinism)<br/>sat(Model(in, out) ∧ Model(in, out') ∧ out ≠ out')<br/>-> Under-Specification Counterexample"]
-
-    C6 --> Out["Emit JSON + verification.md + model.smt2<br/>passed = true iff 0 dead, 0 contradicted,<br/>0 conflicts, 0 gaps & deterministic"]
+flowchart LR
+    In["spec_model.json"] --> Gate["1. Lint &<br/>Consistency"]
+    Gate --> Checks["2. Z3 Soundness Checks<br/>• Dead / contradicted rules<br/>• Pairwise conflicts & subsumption<br/>• Completeness gaps<br/>• Output determinism"]
+    Checks --> Out["verification.md<br/>+ model.smt2"]
 ```
 
-### What Claim Verification Does (`verify_claim.py`, ARc Answer Verifier)
+<details>
+<summary>Mathematical details of all 6 Z3 checks</summary>
+
+- **Gate 0 — Static & Z3 Lint:** Enforces `QF_NIRA` grammar, declared symbols, and Z3 type safety.
+- **Checks 1–2 — Axiom & Model Consistency:** Checks `sat(BA)` and `sat(BA ∧ AllRules)` with minimal **unsat cores**.
+- **Check 3 — Per-Rule Non-Vacuity:** Checks dead rules (`sat(BA ∧ G_i)`) and firing consistency (`sat(BA ∧ G_i ∧ AllRules)`).
+- **Check 4 — Pairwise Interactions:** For overlapping guards (`sat(BA ∧ G_i ∧ G_j)`), detects postcondition conflicts (`unsat(BA ∧ Ubiquitous ∧ G_i ∧ G_j ∧ P_i ∧ P_j)` with concrete input witness + unsat core, including indirect conflicts via ubiquitous invariants), subsumption, and benign overlaps.
+- **Check 5 — Scoped Guard Completeness:** Solves `BA ∧ UpstreamRules ∧ scope.pre ∧ ¬(∨ G_i)` with **threshold-region blocking clauses** to enumerate structurally distinct gaps (avoiding duplicate integer points like `delayHours = 0, 1, 2, 3`).
+- **Check 6 — Output Determinism (`--check-determinism`):** Solves `Model(in, out) ∧ Model(in, out') ∧ out ≠ out'` to catch under-specified outputs.
+
+</details>
+
+### 2. Claim Verification (`ar-verify-claim`, ARc Answer Verifier)
 
 ```mermaid
-flowchart TD
-    InC["Vetted spec_model.json (M) +<br/>k Independent Translations T_1..T_k of Claim (P, C)"] --> P1{"too_complex flag<br/>or Z3 timeout?"}
-    P1 -->|"Yes"| V1["TOO_COMPLEX<br/>Split claim into atomic statements"]
-    P1 -->|"No"| P2{"Zero translatable<br/>claims?"}
-
-    P2 -->|"Yes"| V3["NO_TRANSLATIONS<br/>Return untranslatable_spans"]
-    P2 -->|"No"| P3{"k-way Semantic Equivalence<br/>(ARc Alg. 1: cf >= threshold)?"}
-
-    P3 -->|"No (cf < threshold)"| V2["TRANSLATION_AMBIGUOUS<br/>Return differing translations +<br/>Z3 distinguishing assignment"]
-    P3 -->|"Yes"| P4{"Premise reachable?<br/>sat(M ∧ P)"}
-
-    P4 -->|"unsat (M |= ¬P)"| V4["IMPOSSIBLE<br/>Return unsat-core rules"]
-    P4 -->|"sat"| P5{"Conclusion consistent?<br/>sat(M ∧ P ∧ C)"}
-
-    P5 -->|"unsat (M ∧ P |= ¬C)"| V5["INVALID<br/>Return violated rules +<br/>.smt2 proof"]
-    P5 -->|"sat"| P6{"Counterexample exists?<br/>sat(M ∧ P ∧ ¬C)"}
-
-    P6 -->|"unsat (M ∧ P |= C)"| V6["VALID<br/>Return supporting rules +<br/>.smt2 proof"]
-    P6 -->|"sat (both C and ¬C possible)"| V7["SATISFIABLE<br/>Return supporting + counterexample scenarios,<br/>differentiating_variables & .smt2 witnesses"]
+flowchart LR
+    In["spec_model.json<br/>+ k Translations"] --> Agree{"Translators<br/>Agree?"}
+    Agree -->|"No"| Amb["TRANSLATION_AMBIGUOUS"]
+    Agree -->|"Yes"| Z3["Z3 Proof Check"]
+    Z3 --> V["VALID (Proven)"]
+    Z3 --> I["INVALID (Violated)"]
+    Z3 --> S["SATISFIABLE (Missing Info)"]
+    Z3 --> M["IMPOSSIBLE (Contradicts Spec)"]
 ```
 
-### What Spec-to-Code Conformance Testing Does (`test_conformance.py`)
+<details>
+<summary>Formal verdict definitions (ARc Algorithm 1, 7 classes)</summary>
+
+Given vetted model `M` and `k` independent translations of a claim `(P, C)`:
+- **`VALID`** (`M ∧ P ⊨ C`): proven compliant, with supporting unsat-core rules and `.smt2` proof.
+- **`INVALID`** (`M ∧ P ⊨ ¬C`): refuted, with violated rules and `.smt2` proof.
+- **`SATISFIABLE`** (both `M ∧ P ∧ C` and `M ∧ P ∧ ¬C` are satisfiable): returns supporting + counterexample scenarios and `differentiating_variables` showing what condition is missing.
+- **`IMPOSSIBLE`** (`M ⊨ ¬P`): premise itself contradicts the spec (unsat-core rules returned).
+- **`TRANSLATION_AMBIGUOUS`**: independent translations disagree below the confidence threshold (returns Z3 distinguishing assignment).
+- **`NO_TRANSLATIONS`** / **`TOO_COMPLEX`**: claim is out of model scope or exceeds complexity/timeout bounds.
+
+</details>
+
+### 3. Spec-to-Code Conformance Testing (`ar-test-conformance`)
 
 `spec-code-test` closes the last mile between a verified `spec_model.json` and real implementation code (avoiding the unverified gap of checking natural-language PR summaries):
 
