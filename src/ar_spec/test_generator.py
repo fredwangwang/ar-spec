@@ -16,7 +16,7 @@ import z3
 
 from ar_spec.schema import SpecModel
 from ar_spec.sexpr import SExpr, parse_sexpr
-from ar_spec.smt_compiler import CompiledModel, compile_model, extract_assignment
+from ar_spec.smt_compiler import compile_model, extract_assignment
 
 
 @dataclass
@@ -41,6 +41,21 @@ class SymbolicTestCase:
         }
 
 
+def _parse_numeric_str(node: SExpr) -> str | None:
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list) and len(node) == 2 and node[0] == "-" and isinstance(node[1], str):
+        return f"-{node[1]}"
+    return None
+
+
+def _real_boundary_delta(val_f: float) -> float:
+    """Choose a domain-appropriate epsilon for Real boundaries (tighter for rates/fractions)."""
+    if abs(val_f) <= 1.0 or val_f != int(val_f):
+        return 0.01
+    return 0.5
+
+
 def _extract_numeric_probes(model: SpecModel) -> list[tuple[str, str]]:
     """Scan rules and axioms for comparisons (op var num) and build boundary probe exprs."""
     var_types = {v.name: v.type for v in model.variables}
@@ -54,10 +69,14 @@ def _extract_numeric_probes(model: SpecModel) -> list[tuple[str, str]]:
         if head in ("<", "<=", ">", ">=", "=") and len(node) == 3:
             lhs, rhs = node[1], node[2]
             pair: tuple[str, str] | None = None
-            if isinstance(lhs, str) and lhs in var_types and isinstance(rhs, str):
-                pair = (lhs, rhs)
-            elif isinstance(rhs, str) and rhs in var_types and isinstance(lhs, str):
-                pair = (rhs, lhs)
+            if isinstance(lhs, str) and lhs in var_types:
+                num = _parse_numeric_str(rhs)
+                if num is not None:
+                    pair = (lhs, num)
+            elif isinstance(rhs, str) and rhs in var_types:
+                num = _parse_numeric_str(lhs)
+                if num is not None:
+                    pair = (rhs, num)
             if pair is not None:
                 vname, num_str = pair
                 vtype = var_types[vname]
@@ -68,17 +87,20 @@ def _extract_numeric_probes(model: SpecModel) -> list[tuple[str, str]]:
                         val = None
                     if val is not None:
                         for delta, label in ((0, "eq"), (-1, "minus1"), (1, "plus1")):
-                            expr = f"(= {vname} {val + delta})"
+                            cand = val + delta
+                            lit = f"(- {abs(cand)})" if cand < 0 else str(cand)
+                            expr = f"(= {vname} {lit})"
                             if expr not in seen:
                                 seen.add(expr)
-                                probes.append((f"{vname}=={val + delta} ({label})", expr))
+                                probes.append((f"{vname}=={cand} ({label})", expr))
                 elif vtype == "Real":
                     try:
                         val_f = float(num_str)
                     except ValueError:
                         val_f = None
                     if val_f is not None:
-                        for delta, label in ((0.0, "eq"), (-0.5, "below"), (0.5, "above")):
+                        step = _real_boundary_delta(val_f)
+                        for delta, label in ((0.0, "eq"), (-step, "below"), (step, "above")):
                             cand = round(val_f + delta, 4)
                             lit = f"(- {abs(cand)})" if cand < 0 else str(cand)
                             expr = f"(= {vname} {lit})"
@@ -111,6 +133,7 @@ def generate_symbolic_tests(
     *,
     max_tests: int = 30,
     timeout_ms: int = 5000,
+    include_negations: bool = False,
 ) -> list[SymbolicTestCase]:
     """Synthesize deduplicated, provably-valid test cases from SpecModel."""
     enum_probes = _build_enum_probes(model)
@@ -179,6 +202,14 @@ def generate_symbolic_tests(
         g = compiled.guards[rule.id]
         p = compiled.postconditions[rule.id]
         try_record("rule_activation", rule.id, z3.And(g, p))
+
+    # 1b. Optionally cover guard-negated scenarios for conditional rules (tests non-firing branches)
+    if include_negations:
+        for rule in model.rules:
+            if rule.is_ubiquitous:
+                continue
+            g = compiled.guards[rule.id]
+            try_record("rule_negation", f"not({rule.id})", z3.Not(g, ctx=compiled.ctx))
 
     # 2. Cover every enum constructor & numeric boundary probe
     for key, kind, target in probe_meta:

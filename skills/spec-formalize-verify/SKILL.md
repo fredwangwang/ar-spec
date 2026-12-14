@@ -6,8 +6,12 @@ description: >-
   (consistency with unsat cores, non-vacuity/dead-rule checks, pairwise guard
   overlap & conflict detection, scoped multi-gap completeness, output
   determinism, deterministic structured-English vetting, and symbolic test-case
-  generation). Use when verifying an existing spec/PRD (Spec-First, ARc PMC) or
-  building a high-criticality verified spec from scratch (Model-First).
+  generation). Use when verifying an existing rule-heavy spec/PRD (Spec-First,
+  ARc PMC) or building a high-criticality verified spec from scratch
+  (Model-First) in domains expressible in QF_NIRA (pricing, billing, refunds,
+  permissions, compliance, state machines). Do NOT use for pure UI/CRUD,
+  concurrency/distributed protocols, or collection/string algorithms requiring
+  quantifiers or arrays.
 ---
 
 # Spec Formalize & Verify (ARc PMC + Sound Z3 Verification)
@@ -15,6 +19,11 @@ description: >-
 Formalizes requirements into a typed `QF_NIRA` intermediate representation (`spec_model.json`), compiles to standard SMT-LIB2 (`model.smt2`), runs real Z3 verification checks, and supports human vetting via deterministic English rendering and symbolic test cases.
 
 Read [spec-model-schema.md](./references/spec-model-schema.md) for the exact `spec_model.json` schema, `QF_NIRA` grammar, and modeling patterns before authoring a model.
+
+## When to Use / When NOT to Use
+
+- **Use when:** Rules are naturally expressed over Booleans, enums, integers, and reals (`QF_NIRA`) — e.g., pricing/discounts, tax/billing, refund policies, SLA/entitlements, RBAC/ABAC access control, loan/insurance eligibility, or finite state transitions — where silent conflicts, boundary gaps, or under-specification are costly.
+- **Do NOT use when:** The specification centers on UI/UX flows, basic CRUD without branching logic, distributed/concurrent timing protocols, or arbitrary collection/graph/string manipulation (`forall`/`exists`, arrays, regexes) outside `QF_NIRA`. Forcing those into `QF_NIRA` creates lossy abstractions and false confidence.
 
 ## Running the Verification Engine
 

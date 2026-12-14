@@ -191,3 +191,46 @@ def test_alg1_non_vacuity_and_edge_verdicts() -> None:
         threshold=0.0,
     )
     assert any("always true" in w for w in res_warn.findings[0].logic_warnings)
+
+
+def test_per_translator_isolated_compilation_degrades_gracefully() -> None:
+    model = load_spec_model(ROOT / "examples" / "park-admission" / "spec_model.json")
+    valid_claim = ClaimPair(
+        premise="(and (= ageClass SENIOR) isLowSeason (= totalAdmissionFund 35.4) (= creditUnit 0))",
+        conclusion="(not isEntryAllowed)",
+        claim_text="Without credits, $35.40 is not enough for a senior in low season.",
+    )
+    broken_claim = ClaimPair(
+        premise="(and (= ageClass SENIOR) (> undeclaredTypoVar 0))",
+        conclusion="(not isEntryAllowed)",
+        claim_text="Broken translator output with typo.",
+    )
+    translations = [
+        CandidateTranslation("t1", [valid_claim]),
+        CandidateTranslation("t2", [valid_claim]),
+        CandidateTranslation("t3_broken", [broken_claim]),
+    ]
+
+    # Balanced 2/3 threshold succeeds with confidence 2/3 while surfacing failed_translators
+    res_bal = verify_claims(model, translations, threshold=0.66)
+    assert res_bal.aggregate_verdict == "VALID"
+    assert round(res_bal.findings[0].confidence, 2) == 0.67
+    assert len(res_bal.failed_translators) == 1
+    assert res_bal.failed_translators[0]["translator_id"] == "t3_broken"
+
+    # Strict 3/3 threshold safely abstains with TRANSLATION_AMBIGUOUS and compilation_errors detail
+    res_strict = verify_claims(model, translations, threshold=1.0)
+    assert res_strict.aggregate_verdict == "TRANSLATION_AMBIGUOUS"
+    amb = res_strict.findings[0].ambiguity_details
+    assert amb is not None
+    assert amb["translation_b"]["translator_id"] == "t3_broken"
+    assert "compilation_errors" in amb["translation_b"]
+
+    # If ALL translators fail to compile, returns structured NO_TRANSLATIONS instead of crashing
+    res_all_bad = verify_claims(
+        model,
+        [CandidateTranslation("bad1", [broken_claim]), CandidateTranslation("bad2", [broken_claim])],
+        threshold=0.66,
+    )
+    assert res_all_bad.aggregate_verdict == "NO_TRANSLATIONS"
+    assert len(res_all_bad.failed_translators) == 2

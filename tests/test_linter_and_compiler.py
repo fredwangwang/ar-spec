@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ar_spec.english_renderer import render_expr_english, render_model_english
 from ar_spec.linter import lint_spec_model, unify_chunks
-from ar_spec.schema import AxiomDef, DatatypeDef, RuleDef, SpecModel, VariableDef, load_spec_model
+from ar_spec.schema import DatatypeDef, RuleDef, SpecModel, VariableDef, load_spec_model
 from ar_spec.sexpr import check_qf_nira_fragment, extract_free_symbols, rename_symbols
 from ar_spec.smt_compiler import render_smt2
 

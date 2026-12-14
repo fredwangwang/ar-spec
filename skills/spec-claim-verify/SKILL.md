@@ -1,19 +1,28 @@
 ---
 name: spec-claim-verify
 description: >-
-  Verifies natural-language claims, design doc statements, PR/code behavior
-  summaries, Q&A answers, or test assertions against a vetted formal spec model
-  (spec_model.json) using AWS ARc Answer Verifier (arXiv:2511.09008 §3.2):
-  redundant k-way translation, SMT semantic-equivalence confidence scoring,
-  7-class verdicts, unsat-core rule citations, and witness/counterexample
-  scenarios for iterative refinement.
+  Verifies natural-language claims, design doc statements, Q&A answers, or
+  policy assertions against a vetted formal spec model (spec_model.json) using
+  AWS ARc Answer Verifier (arXiv:2511.09008 §3.2): redundant k-way translation,
+  SMT semantic-equivalence confidence scoring, 7-class verdicts, unsat-core
+  rule citations, and witness/counterexample scenarios for iterative refinement.
+  Use for checking NL docs/answers/decisions against a verified policy model.
+  Do NOT use as a substitute for testing real source code (use spec-code-test
+  for code conformance) or on domains outside QF_NIRA.
 ---
 
 # Spec Claim Verify (ARc Answer Verifier)
 
-Checks whether downstream statements (design decisions, PR/code behaviors, chatbot/Q&A responses, or user scenarios) are **mathematically entailed by**, **contradict**, or **missing conditions from** a vetted `spec_model.json`.
+Checks whether downstream natural-language statements (design decisions, policy explanations, chatbot/Q&A responses, or user scenarios) are **mathematically entailed by**, **contradict**, or **missing conditions from** a vetted `spec_model.json`.
 
 Read [av-translation-protocol.md](./references/av-translation-protocol.md) for the independent translator prompt template, `translations.json` format, 7-class verdict table, and refinement prompt.
+
+## When to Use / When NOT to Use
+
+- **Use when:** Auditing natural-language claims, design doc decisions, compliance explanations, or Q&A answers against a vetted `spec_model.json`.
+- **Do NOT use when:**
+  - You want to verify **real implementation code** — checking an LLM summary of code leaves an unverified gap between code and summary; use `spec-code-test` to execute the real code against the Z3 oracle instead.
+  - The claim falls outside the model's `QF_NIRA` vocabulary (UI layout, latency/concurrency, arbitrary collections/strings).
 
 ## Running the Claim Verifier
 
@@ -55,14 +64,14 @@ Pick the strictness level matching the stakes of the check (explicitly balancing
 python3 <skill-dir>/scripts/verify_claim.py \
   spec_model.json translations.json --threshold 0.66 --export-proofs ./proofs
 ```
-The engine executes **ARc Algorithm 1** (`cf = |{T' | T' |= (P => C) ∧ T' |/= ¬P}| / k`) and evaluates the 7-class precedence hierarchy:
+The engine executes **ARc Algorithm 1** (`cf = |{T' | T' |= (P => C) ∧ T' |/= ¬P}| / k`) with per-translator isolated compilation (a syntax/type error in one translator is recorded in `failed_translators` and degrades voting gracefully instead of crashing the run). It evaluates each claim in decision order (`TOO_COMPLEX` → `TRANSLATION_AMBIGUOUS` → `NO_TRANSLATIONS` → `IMPOSSIBLE` → `INVALID` → `VALID` → `SATISFIABLE`) and aggregates multi-claim verdicts conservatively (most conservative finding wins):
 1. `TOO_COMPLEX`
-2. `TRANSLATION_AMBIGUOUS` (with two differing translations + Z3 distinguishing assignment)
-3. `NO_TRANSLATIONS` (with untranslatable spans)
+2. `TRANSLATION_AMBIGUOUS` (with two differing translations + Z3 distinguishing assignment, or `compilation_errors` if a translator failed to compile)
+3. `NO_TRANSLATIONS` (with `untranslatable_spans` / `failed_translators`)
 4. `IMPOSSIBLE` (`M |= ¬P`, with unsat-core rules)
 5. `INVALID` (`M ∧ P |= ¬C`, with unsat-core rules)
-6. `VALID` (`M ∧ P |= C`, with unsat-core rules)
-7. `SATISFIABLE` (`M ∧ P |/= C` and `M ∧ P |/= ¬C`, with supporting scenario, counterexample scenario, and `differentiating_variables`)
+6. `SATISFIABLE` (`M ∧ P |/= C` and `M ∧ P |/= ¬C`, with supporting scenario, counterexample scenario, and `differentiating_variables`)
+7. `VALID` (`M ∧ P |= C`, with unsat-core rules)
 
 ### 5. Act on the Verdict & Optional Iterative Refinement (Up to 3 Rounds)
 - **`VALID`**: Report proven compliance, cite `supporting_rules` (requirement refs + descriptions), and link exported `.smt2` proof files.

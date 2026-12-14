@@ -4,8 +4,10 @@ description: >-
   Drafts or normalizes software specifications into formalization-ready
   Glossary + EARS + INCOSE requirements documents before automated reasoning.
   Use when creating a new spec from rough ideas or cleaning up an ambiguous
-  PRD/RFC so formal SMT statements can be extracted without TranslationAmbiguous
-  or NoTranslations failures.
+  PRD/RFC for policy, pricing, billing, access-control, eligibility, or
+  state-machine logic so formal SMT statements can be extracted without
+  TranslationAmbiguous or NoTranslations failures. Do NOT use for pure UI
+  layout, simple CRUD plumbing, or exploratory prototypes.
 ---
 
 # Spec Author (Formalization-Ready EARS + INCOSE + Glossary)
@@ -13,6 +15,11 @@ description: >-
 Write specifications with the semantic precision needed for neurosymbolic formalization (`spec-formalize-verify`) while avoiding rigid IDE boilerplate.
 
 > **Why this exists:** Unstructured natural language causes two main failure modes in automated reasoning (`arXiv:2511.09008` §5): overlapping/undefined vocabulary (`NoTranslations` / `TranslationAmbiguous`) and implicit cross-section exceptions (`IMPOSSIBLE`). A crisp **Glossary + atomic EARS + INCOSE rules** fixes both at authoring time.
+
+## When to Use / When NOT to Use
+
+- **Use when:** Authoring or cleaning up rule-heavy specifications (pricing/discounts, billing/tax, refunds, RBAC/ABAC permissions, eligibility/compliance, state machines) intended for formal verification or high-precision engineering handoff.
+- **Do NOT use when:** Writing pure UI/visual specs, simple CRUD endpoints with no branching invariants, throwaway prototypes, or free-form architecture brainstorming where EARS ceremony adds friction without catching logic bugs.
 
 ## Workflow
 

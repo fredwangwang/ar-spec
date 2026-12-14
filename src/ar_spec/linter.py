@@ -8,15 +8,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ar_spec.schema import (
+    VALID_AXIOM_KINDS,
+    VALID_BUILTIN_TYPES,
+    VALID_EARS_PATTERNS,
+    VALID_ROLES,
     AxiomDef,
     CompletenessScope,
     DatatypeDef,
     RuleDef,
     SpecModel,
-    VALID_AXIOM_KINDS,
-    VALID_BUILTIN_TYPES,
-    VALID_EARS_PATTERNS,
-    VALID_ROLES,
     VariableDef,
 )
 from ar_spec.sexpr import (

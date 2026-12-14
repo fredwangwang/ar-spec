@@ -1,9 +1,10 @@
 """ARc Answer Verifier (AV) — arXiv:2511.09008 §3.2 & Algorithm 1.
 
 Implements:
+- Per-translator isolated compilation (degrades gracefully on single-translator syntax/type errors)
 - Redundant k-way translation semantic equivalence scoring (Alg. 1)
-- 7-class precedence verdicts:
-  TOO_COMPLEX > TRANSLATION_AMBIGUOUS > NO_TRANSLATIONS > IMPOSSIBLE > INVALID > VALID > SATISFIABLE
+- 7-class verdicts (aggregation precedence, most conservative finding wins):
+  TOO_COMPLEX > TRANSLATION_AMBIGUOUS > NO_TRANSLATIONS > IMPOSSIBLE > INVALID > SATISFIABLE > VALID
 - Unsat-core relevant policy rule extraction (IMPOSSIBLE / INVALID / VALID)
 - Dual supporting & counterexample scenarios + differentiating variables (SATISFIABLE)
 - Distinguishing assignment for differing translations (TRANSLATION_AMBIGUOUS)
@@ -21,8 +22,10 @@ from typing import Any
 import z3
 
 from ar_spec.schema import SpecModel
+from ar_spec.sexpr import check_qf_nira_fragment
 from ar_spec.smt_compiler import (
     CompiledModel,
+    ModelCompilationException,
     compile_model,
     extract_assignment,
     render_smt2,
@@ -126,6 +129,7 @@ class VerificationResult:
     aggregate_verdict: str
     findings: list[ClaimFinding] = field(default_factory=list)
     untranslatable_spans: list[str] = field(default_factory=list)
+    failed_translators: list[dict[str, Any]] = field(default_factory=list)
     single_pass_warning: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,6 +142,8 @@ class VerificationResult:
         }
         if self.untranslatable_spans:
             out["untranslatable_spans"] = self.untranslatable_spans
+        if self.failed_translators:
+            out["failed_translators"] = self.failed_translators
         if self.single_pass_warning:
             out["warning"] = (
                 "Single-pass mode (k=1): redundant translation equivalence was NOT checked. "
@@ -385,19 +391,76 @@ def verify_claims(
             single_pass_warning=(k == 1),
         )
 
-    # Compile SpecModel + all candidate (premise, conclusion) expressions in one Z3 Context
+    # 1. Verify the base SpecModel itself compiles cleanly (raises ModelCompilationException if invalid).
+    compile_model(model)
+
+    # 2. Validate & compile each translator in isolation so a syntax/type error in one
+    # translator degrades voting gracefully rather than crashing the entire run.
+    failed_translators: list[dict[str, Any]] = []
+    failed_map: dict[int, list[str]] = {}
     extra_exprs: dict[str, str] = {}
+
     for t_idx, t in enumerate(translations):
+        if not t.claims:
+            continue
+        t_errors: list[str] = []
+        t_extras: dict[str, str] = {}
         for c_idx, claim in enumerate(t.claims):
-            extra_exprs[f"t{t_idx}_c{c_idx}_p"] = claim.premise
-            extra_exprs[f"t{t_idx}_c{c_idx}_c"] = claim.conclusion
+            for field_name, expr in (("premise", claim.premise), ("conclusion", claim.conclusion)):
+                for viol in check_qf_nira_fragment(expr):
+                    t_errors.append(f"claim[{c_idx}].{field_name}: {viol}")
+            t_extras[f"t{t_idx}_c{c_idx}_p"] = claim.premise
+            t_extras[f"t{t_idx}_c{c_idx}_c"] = claim.conclusion
 
+        if not t_errors:
+            try:
+                compile_model(model, extra_exprs=t_extras)
+            except ModelCompilationException as exc:
+                t_errors.extend(f"{e.item_id}.{e.field}: {e.message}" for e in exc.errors)
+
+        if t_errors:
+            failed_map[t_idx] = t_errors
+            failed_translators.append(
+                {
+                    "translator_id": t.translator_id,
+                    "errors": t_errors,
+                }
+            )
+        else:
+            extra_exprs.update(t_extras)
+
+    # If zero valid claim expressions survived per-translator validation -> NO_TRANSLATIONS
+    if not extra_exprs:
+        return VerificationResult(
+            feature_name=model.feature_name,
+            threshold=threshold,
+            total_translators=k,
+            aggregate_verdict="NO_TRANSLATIONS",
+            findings=[
+                ClaimFinding(
+                    verdict="NO_TRANSLATIONS",
+                    confidence=0.0,
+                    total_translators=k,
+                    untranslatable_spans=all_untranslatable,
+                )
+            ],
+            untranslatable_spans=all_untranslatable,
+            failed_translators=failed_translators,
+            single_pass_warning=(k == 1),
+        )
+
+    # Compile SpecModel + all valid candidate (premise, conclusion) expressions in one Z3 Context
     compiled = compile_model(model, extra_exprs=extra_exprs)
-    phi_list = [_translation_formula(t_idx, t, compiled) for t_idx, t in enumerate(translations)]
+    phi_list: list[z3.BoolRef | None] = [
+        None if t_idx in failed_map else _translation_formula(t_idx, t, compiled)
+        for t_idx, t in enumerate(translations)
+    ]
 
-    # Algorithm 1: Score every <P, C> across Ts and deduplicate semantically equivalent pairs
+    # Algorithm 1: Score every valid <P, C> across all k translators (failed translators count as disagreeing)
     scored_unique: list[dict[str, Any]] = []
     for t_idx, t in enumerate(translations):
+        if t_idx in failed_map:
+            continue
         for c_idx, claim in enumerate(t.claims):
             p_ref = compiled.extras[f"t{t_idx}_c{c_idx}_p"]
             c_ref = compiled.extras[f"t{t_idx}_c{c_idx}_c"]
@@ -422,6 +485,9 @@ def verify_claims(
             disagreeing_indices: list[int] = []
             for other_idx, other_t in enumerate(translations):
                 phi = phi_list[other_idx]
+                if phi is None:
+                    disagreeing_indices.append(other_idx)
+                    continue
                 # Check T' |= (P => C)  iff unsat(phi ∧ P ∧ ¬C)
                 s_ent = _solver(compiled.ctx, timeout_ms)
                 s_ent.add(phi, p_ref, z3.Not(c_ref, ctx=compiled.ctx))
@@ -471,27 +537,34 @@ def verify_claims(
                 }
             }
             if disagreeing_indices:
-                d_idx = disagreeing_indices[0]
+                # Prefer a compiled disagreeing translator for distinguishing assignment;
+                # fall back to a failed translator with its compilation errors.
+                valid_disagree = [i for i in disagreeing_indices if i not in failed_map]
+                d_idx = valid_disagree[0] if valid_disagree else disagreeing_indices[0]
                 ambiguity_details["translation_b"] = {
                     "translator_id": translations[d_idx].translator_id,
                     "claims": [c.to_dict() for c in translations[d_idx].claims],
                 }
-                # Find assignment satisfiable in one translation but not the other
-                phi_a = phi_list[entry["src_t_idx"]]
-                phi_b = phi_list[d_idx]
-                s_diff = _solver(compiled.ctx, timeout_ms)
-                s_diff.add(z3.Or(z3.And(phi_a, z3.Not(phi_b, ctx=compiled.ctx)), z3.And(z3.Not(phi_a, ctx=compiled.ctx), phi_b)))
-                if s_diff.check() == z3.sat:
-                    z3_m = s_diff.model()
-                    ambiguity_details["distinguishing_assignment"] = extract_assignment(
-                        z3_m, compiled.variables
-                    )
-                    ambiguity_details["satisfies_a"] = z3.is_true(
-                        z3_m.eval(phi_a, model_completion=True)
-                    )
-                    ambiguity_details["satisfies_b"] = z3.is_true(
-                        z3_m.eval(phi_b, model_completion=True)
-                    )
+                if d_idx in failed_map:
+                    ambiguity_details["translation_b"]["compilation_errors"] = failed_map[d_idx]
+                else:
+                    # Find assignment satisfiable in one translation but not the other
+                    phi_a = phi_list[entry["src_t_idx"]]
+                    phi_b = phi_list[d_idx]
+                    assert phi_a is not None and phi_b is not None
+                    s_diff = _solver(compiled.ctx, timeout_ms)
+                    s_diff.add(z3.Or(z3.And(phi_a, z3.Not(phi_b, ctx=compiled.ctx)), z3.And(z3.Not(phi_a, ctx=compiled.ctx), phi_b)))
+                    if s_diff.check() == z3.sat:
+                        z3_m = s_diff.model()
+                        ambiguity_details["distinguishing_assignment"] = extract_assignment(
+                            z3_m, compiled.variables
+                        )
+                        ambiguity_details["satisfies_a"] = z3.is_true(
+                            z3_m.eval(phi_a, model_completion=True)
+                        )
+                        ambiguity_details["satisfies_b"] = z3.is_true(
+                            z3_m.eval(phi_b, model_completion=True)
+                        )
 
             findings.append(
                 ClaimFinding(
@@ -695,5 +768,6 @@ def verify_claims(
         aggregate_verdict=agg,
         findings=findings,
         untranslatable_spans=all_untranslatable,
+        failed_translators=failed_translators,
         single_pass_warning=(k == 1),
     )

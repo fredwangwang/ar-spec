@@ -95,7 +95,6 @@ def test_requirements_subsection_catches_missing_shall_and_backtick_glossary() -
 
 
 def test_copied_skill_wrappers_delegate_or_emit_actionable_error(tmp_path: Path) -> None:
-    import os
     import shutil
     import stat
     import subprocess
@@ -103,6 +102,7 @@ def test_copied_skill_wrappers_delegate_or_emit_actionable_error(tmp_path: Path)
     for skill_name, script_name, cli_name in [
         ("spec-formalize-verify", "verify_spec.py", "ar-verify-spec"),
         ("spec-claim-verify", "verify_claim.py", "ar-verify-claim"),
+        ("spec-code-test", "test_conformance.py", "ar-test-conformance"),
     ]:
         src_script = ROOT / "skills" / skill_name / "scripts" / script_name
         copied = tmp_path / ".agents" / "skills" / skill_name / "scripts" / script_name

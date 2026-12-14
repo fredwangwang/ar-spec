@@ -12,6 +12,7 @@ Checks performed:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 import z3
@@ -23,7 +24,7 @@ from ar_spec.schema import (
     SpecModel,
     VariableDef,
 )
-from ar_spec.sexpr import extract_free_symbols, rename_symbols
+from ar_spec.sexpr import SExpr, extract_free_symbols, parse_sexpr, rename_symbols
 from ar_spec.smt_compiler import CompiledModel, compile_model, extract_assignment
 
 
@@ -189,6 +190,7 @@ def verify_spec_model(
             )
 
     # 4. Pairwise Guard Overlap, Postcondition Conflict, & Subsumption
+    ubiquitous_rules = [r for r in model.rules if r.is_ubiquitous]
     conditional_rules = [
         r for r in model.rules if not r.is_ubiquitous and r.id in reachable_rules
     ]
@@ -198,10 +200,12 @@ def verify_spec_model(
             gi, gj = compiled.guards[ri.id], compiled.guards[rj.id]
             pi, pj = compiled.postconditions[ri.id], compiled.postconditions[rj.id]
 
-            # 4a. Can both guards fire simultaneously under BA?
+            # 4a. Can both guards fire simultaneously under BA ∧ Ubiquitous?
             s_ov = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
             for expr in compiled.axioms.values():
                 s_ov.add(expr)
+            for ur in ubiquitous_rules:
+                s_ov.add(compiled.implications[ur.id])
             s_ov.add(gi, gj)
             if s_ov.check() != z3.sat:
                 continue
@@ -215,6 +219,8 @@ def verify_spec_model(
             s_i = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
             for expr in compiled.axioms.values():
                 s_i.add(expr)
+            for ur in ubiquitous_rules:
+                s_i.add(compiled.implications[ur.id])
             s_i.add(gi, gj, pi)
             if s_i.check() != z3.sat:
                 continue
@@ -222,13 +228,17 @@ def verify_spec_model(
             s_j = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
             for expr in compiled.axioms.values():
                 s_j.add(expr)
+            for ur in ubiquitous_rules:
+                s_j.add(compiled.implications[ur.id])
             s_j.add(gi, gj, pj)
             if s_j.check() != z3.sat:
                 continue
 
-            # 4c. When both fire, can both postconditions hold simultaneously under BA?
+            # 4c. When both fire, can both postconditions hold simultaneously under BA ∧ Ubiquitous?
             s_conf = _new_solver(compiled.ctx, timeout_ms)
             _add_axioms(s_conf, compiled)
+            for ur in ubiquitous_rules:
+                s_conf.assert_and_track(compiled.implications[ur.id], ur.id)
             s_conf.assert_and_track(gi, f"guard:{ri.id}")
             s_conf.assert_and_track(gj, f"guard:{rj.id}")
             s_conf.assert_and_track(pi, f"post:{ri.id}")
@@ -246,7 +256,7 @@ def verify_spec_model(
                     }
                 )
             elif res_conf == z3.sat:
-                subsumed = _check_subsumption(compiled, ri, rj, timeout_ms)
+                subsumed = _check_subsumption(compiled, ri, rj, ubiquitous_rules, timeout_ms)
                 if subsumed is not None:
                     report.subsumptions.append(subsumed)
                 else:
@@ -258,7 +268,7 @@ def verify_spec_model(
                         }
                     )
 
-    # 5. Scoped Guard Completeness with Input-Projected Blocking Clauses
+    # 5. Scoped Guard Completeness with Upstream Rule Closure & Region-Aware Blocking
     scopes = list(model.completeness_scopes)
     if not scopes and conditional_rules:
         scopes = [
@@ -270,13 +280,44 @@ def verify_spec_model(
             )
         ]
 
+    rule_map = model.rule_map()
+    var_map = model.variable_map()
+    dt_map = model.datatype_map()
+    derived_set = set(model.derived_and_output_names())
+
     for cs in scopes:
         valid_rids = [rid for rid in cs.rule_ids if rid in compiled.guards]
         if not valid_rids:
             continue
+        scope_rule_set = set(valid_rids)
+
+        # Compute symbols referenced by this scope and transitively pull in upstream rules
+        # (including ubiquitous rules) that constrain any derived/output variables used in guards.
+        needed_syms = extract_free_symbols(cs.precondition)
+        for rid in valid_rids:
+            needed_syms |= extract_free_symbols(rule_map[rid].guard)
+        needed_derived = needed_syms & derived_set
+
+        upstream_rule_ids: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for r in model.rules:
+                if r.id in scope_rule_set or r.id in upstream_rule_ids:
+                    continue
+                post_syms = extract_free_symbols(r.postcondition)
+                if post_syms & needed_derived:
+                    upstream_rule_ids.add(r.id)
+                    r_syms = extract_free_symbols(r.guard) | post_syms
+                    needed_syms |= r_syms
+                    needed_derived = needed_syms & derived_set
+                    changed = True
+
         s_comp = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
         for expr in compiled.axioms.values():
             s_comp.add(expr)
+        for urid in upstream_rule_ids:
+            s_comp.add(compiled.implications[urid])
         if cs.id in compiled.scope_preconditions:
             s_comp.add(compiled.scope_preconditions[cs.id])
         disjunction = (
@@ -287,13 +328,12 @@ def verify_spec_model(
         s_comp.add(z3.Not(disjunction, ctx=compiled.ctx))
 
         # Project gap reporting and blocking clauses onto relevant scope input variables
-        # so unrelated inputs (e.g. unused or other-domain vars) cannot create duplicate gaps.
-        rule_map = model.rule_map()
-        scope_syms = extract_free_symbols(cs.precondition)
-        for rid in valid_rids:
-            scope_syms |= extract_free_symbols(rule_map[rid].guard)
-        scope_proj_names = [n for n in proj_names if n in scope_syms] or proj_names
-        proj_refs = [compiled.variables[name] for name in scope_proj_names if name in compiled.variables]
+        # (including inputs feeding upstream derived variables).
+        scope_proj_names = [n for n in proj_names if n in needed_syms] or proj_names
+        threshold_exprs = [cs.precondition] + [rule_map[rid].guard for rid in valid_rids] + [
+            rule_map[urid].guard for urid in upstream_rule_ids
+        ]
+        num_thresholds = _extract_scope_thresholds(threshold_exprs, var_map)
 
         for gap_idx in range(max_gaps_per_scope):
             if s_comp.check() != z3.sat:
@@ -302,25 +342,25 @@ def verify_spec_model(
             uncovered_inputs = extract_assignment(
                 z3_m, compiled.variables, only_names=scope_proj_names
             )
-            report.completeness_gaps.append(
-                {
-                    "scope_id": cs.id,
-                    "scope_description": cs.description,
-                    "gap_index": gap_idx + 1,
-                    "uncovered_inputs": uncovered_inputs,
-                }
+            block_terms, numeric_regions = _build_region_blocking_clause(
+                z3_m,
+                compiled,
+                scope_proj_names,
+                var_map,
+                dt_map,
+                num_thresholds,
             )
+            gap_entry: dict[str, Any] = {
+                "scope_id": cs.id,
+                "scope_description": cs.description,
+                "gap_index": gap_idx + 1,
+                "uncovered_inputs": uncovered_inputs,
+            }
+            if numeric_regions:
+                gap_entry["numeric_regions"] = numeric_regions
+            report.completeness_gaps.append(gap_entry)
 
-            # Project blocking clause onto input/event/pre_state variables
-            block_terms: list[z3.BoolRef] = []
-            can_block = True
-            for ref in proj_refs:
-                val = z3_m.eval(ref, model_completion=True)
-                if z3.is_algebraic_value(val):
-                    can_block = False
-                    break
-                block_terms.append(ref != val)
-            if not can_block or not block_terms:
+            if not block_terms:
                 break
             s_comp.add(z3.Or(block_terms))
 
@@ -333,21 +373,159 @@ def verify_spec_model(
     return report
 
 
+def _parse_numeric_literal(node: SExpr) -> Fraction | None:
+    """Parse an SMT-LIB numeric literal or unary negation (- lit) as an exact Fraction."""
+    if isinstance(node, str):
+        try:
+            return Fraction(node)
+        except ValueError:
+            return None
+    if isinstance(node, list) and len(node) == 2 and node[0] == "-" and isinstance(node[1], str):
+        try:
+            return -Fraction(node[1])
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_scope_thresholds(
+    exprs: list[str],
+    var_map: dict[str, VariableDef],
+) -> dict[str, list[Fraction]]:
+    """Extract sorted numeric comparison thresholds per Int/Real variable from guard exprs."""
+    raw: dict[str, set[Fraction]] = {}
+
+    def walk(node: SExpr) -> None:
+        if not isinstance(node, list) or not node:
+            return
+        head = node[0]
+        if head in ("<", "<=", ">", ">=", "=") and len(node) == 3:
+            lhs, rhs = node[1], node[2]
+            if isinstance(lhs, str) and lhs in var_map and var_map[lhs].type in ("Int", "Real"):
+                num = _parse_numeric_literal(rhs)
+                if num is not None:
+                    raw.setdefault(lhs, set()).add(num)
+            elif isinstance(rhs, str) and rhs in var_map and var_map[rhs].type in ("Int", "Real"):
+                num = _parse_numeric_literal(lhs)
+                if num is not None:
+                    raw.setdefault(rhs, set()).add(num)
+        for child in node[1:]:
+            walk(child)
+
+    for expr in exprs:
+        try:
+            walk(parse_sexpr(expr))
+        except Exception:
+            continue
+    return {k: sorted(vs) for k, vs in raw.items()}
+
+
+def _frac_to_z3(frac: Fraction, vtype: str, ctx: z3.Context) -> z3.ArithRef:
+    if vtype == "Int":
+        return z3.IntVal(int(frac), ctx=ctx)
+    if frac.denominator == 1:
+        return z3.RealVal(frac.numerator, ctx=ctx)
+    return z3.RealVal(f"{frac.numerator}/{frac.denominator}", ctx=ctx)
+
+
+def _format_frac(frac: Fraction, vtype: str) -> str:
+    if vtype == "Int" or frac.denominator == 1:
+        return str(int(frac))
+    return str(round(float(frac), 6))
+
+
+def _build_region_blocking_clause(
+    z3_m: z3.ModelRef,
+    compiled: CompiledModel,
+    scope_proj_names: list[str],
+    var_map: dict[str, VariableDef],
+    dt_map: dict[str, Any],
+    num_thresholds: dict[str, list[Fraction]],
+) -> tuple[list[z3.BoolRef], dict[str, str]]:
+    """Build blocking terms that block exact values for Bool/Enum and threshold regions for Int/Real."""
+    ctx = compiled.ctx
+    block_terms: list[z3.BoolRef] = []
+    numeric_regions: dict[str, str] = {}
+
+    for name in scope_proj_names:
+        if name not in compiled.variables or name not in var_map:
+            continue
+        vdef = var_map[name]
+        ref = compiled.variables[name]
+        val = z3_m.eval(ref, model_completion=True)
+
+        if vdef.type == "Bool" or vdef.type in dt_map:
+            block_terms.append(ref != val)
+            continue
+
+        if vdef.type in ("Int", "Real"):
+            if z3.is_algebraic_value(val):
+                return [], numeric_regions
+            if z3.is_int_value(val):
+                py_val = Fraction(val.as_long())
+            elif z3.is_rational_value(val):
+                py_val = Fraction(val.numerator_as_long(), val.denominator_as_long())
+            else:
+                block_terms.append(ref != val)
+                continue
+
+            thresholds = num_thresholds.get(name) or [Fraction(0)]
+            if vdef.type == "Int":
+                # Keep integer thresholds exact
+                int_ts = sorted({Fraction(int(t)) for t in thresholds if t.denominator == 1})
+                thresholds = int_ts or [Fraction(0)]
+
+            if py_val < thresholds[0]:
+                t0 = thresholds[0]
+                block_terms.append(ref >= _frac_to_z3(t0, vdef.type, ctx))
+                numeric_regions[name] = f"< {_format_frac(t0, vdef.type)}"
+            elif py_val > thresholds[-1]:
+                tm = thresholds[-1]
+                block_terms.append(ref <= _frac_to_z3(tm, vdef.type, ctx))
+                numeric_regions[name] = f"> {_format_frac(tm, vdef.type)}"
+            else:
+                matched_exact = False
+                for t in thresholds:
+                    if py_val == t:
+                        block_terms.append(ref != _frac_to_z3(t, vdef.type, ctx))
+                        numeric_regions[name] = f"== {_format_frac(t, vdef.type)}"
+                        matched_exact = True
+                        break
+                if not matched_exact:
+                    for lo, hi in zip(thresholds, thresholds[1:]):
+                        if lo < py_val < hi:
+                            block_terms.append(
+                                z3.Or(
+                                    ref <= _frac_to_z3(lo, vdef.type, ctx),
+                                    ref >= _frac_to_z3(hi, vdef.type, ctx),
+                                )
+                            )
+                            numeric_regions[name] = (
+                                f"({_format_frac(lo, vdef.type)}, {_format_frac(hi, vdef.type)})"
+                            )
+                            break
+
+    return block_terms, numeric_regions
+
+
 def _check_subsumption(
     compiled: CompiledModel,
     ri: RuleDef,
     rj: RuleDef,
+    ubiquitous_rules: list[RuleDef],
     timeout_ms: int,
 ) -> dict[str, Any] | None:
-    """Check whether one rule is logically subsumed by the other under BA."""
+    """Check whether one rule is logically subsumed by the other under BA ∧ Ubiquitous."""
     for sub, sup in ((ri, rj), (rj, ri)):
         g_sub, p_sub = compiled.guards[sub.id], compiled.postconditions[sub.id]
         g_sup, p_sup = compiled.guards[sup.id], compiled.postconditions[sup.id]
 
-        # Check BA |= (g_sub => g_sup) and BA |= ((g_sub ∧ p_sup) => p_sub)
+        # Check BA ∧ U |= (g_sub => g_sup) and BA ∧ U |= ((g_sub ∧ p_sup) => p_sub)
         s1 = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
         for ax in compiled.axioms.values():
             s1.add(ax)
+        for ur in ubiquitous_rules:
+            s1.add(compiled.implications[ur.id])
         s1.add(g_sub, z3.Not(g_sup, ctx=compiled.ctx))
         if s1.check() != z3.unsat:
             continue
@@ -355,6 +533,8 @@ def _check_subsumption(
         s2 = _new_solver(compiled.ctx, timeout_ms, unsat_core=False)
         for ax in compiled.axioms.values():
             s2.add(ax)
+        for ur in ubiquitous_rules:
+            s2.add(compiled.implications[ur.id])
         s2.add(g_sub, p_sup, z3.Not(p_sub, ctx=compiled.ctx))
         if s2.check() == z3.unsat:
             return {
@@ -534,8 +714,14 @@ def render_verification_markdown(model: SpecModel, report: VerificationReport) -
     else:
         for gap in report.completeness_gaps:
             assign = ", ".join(f"`{k}={v}`" for k, v in gap["uncovered_inputs"].items())
+            regions = gap.get("numeric_regions")
+            region_note = (
+                f" (region: {', '.join(f'`{k} {r}`' for k, r in regions.items())})"
+                if regions
+                else ""
+            )
             lines.append(
-                f"- **Scope `{gap['scope_id']}` — Gap #{gap['gap_index']}**: No rule fires when {assign}."
+                f"- **Scope `{gap['scope_id']}` — Gap #{gap['gap_index']}**: No rule fires when {assign}{region_note}."
             )
 
     lines.append("\n## 4. Output Determinism")

@@ -80,17 +80,19 @@ INPUT TEXT TO TRANSLATE:
 }
 ```
 
-## 3. Seven-Class Precedence Table (`arXiv:2511.09008` §3.2)
+## 3. Seven-Class Verdict & Aggregation Precedence Table (`arXiv:2511.09008` §3.2)
 
-| Precedence | Verdict | Formal Condition | Grounded Feedback Returned |
+Per-claim Z3 evaluation tests `IMPOSSIBLE` → `INVALID` → `VALID` → `SATISFIABLE`; when aggregating multiple claims into `aggregate_verdict`, the **most conservative finding wins** in the exact precedence order below (`SATISFIABLE` overrides `VALID` so a partially unentailed response is never reported as overall `VALID`):
+
+| Aggregation Precedence | Verdict | Formal Condition | Grounded Feedback Returned |
 |---|---|---|---|
 | 1 | `TOO_COMPLEX` | Input flagged too complex or Z3 timeout (`unknown`) | Split claim into smaller atomic statements |
-| 2 | `TRANSLATION_AMBIGUOUS` | Semantic-equivalence confidence `< threshold` | Two differing translations + Z3 distinguishing assignment |
-| 3 | `NO_TRANSLATIONS` | Zero claims translatable to model vocabulary | `untranslatable_spans` |
+| 2 | `TRANSLATION_AMBIGUOUS` | Semantic-equivalence confidence `< threshold` | Two differing translations + Z3 distinguishing assignment (or `compilation_errors`) |
+| 3 | `NO_TRANSLATIONS` | Zero valid claims translatable to model vocabulary | `untranslatable_spans` and/or `failed_translators` |
 | 4 | `IMPOSSIBLE` | `M |= ¬P` (`unsat(M ∧ P)`) | Unsat-core rules from `M` |
 | 5 | `INVALID` | `M ∧ P |= ¬C` (`unsat(M ∧ P ∧ C)`) | Unsat-core rules from `M` |
-| 6 | `VALID` | `M ∧ P |= C` (`unsat(M ∧ P ∧ ¬C)`) | Unsat-core rules from `M` + proof `.smt2` |
-| 7 | `SATISFIABLE` | Both `M ∧ P ∧ C` and `M ∧ P ∧ ¬C` are `sat` | `supporting_scenario`, `counterexample_scenario`, `differentiating_variables` |
+| 6 | `SATISFIABLE` | Both `M ∧ P ∧ C` and `M ∧ P ∧ ¬C` are `sat` | `supporting_scenario`, `counterexample_scenario`, `differentiating_variables` |
+| 7 | `VALID` | `M ∧ P |= C` (`unsat(M ∧ P ∧ ¬C)`) | Unsat-core rules from `M` + proof `.smt2` |
 
 ## 4. Iterative Refinement Prompt Template (ARc Appendix 0.A.5)
 
