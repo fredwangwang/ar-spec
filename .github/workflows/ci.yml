@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Run Ruff
+        run: uv run --with ruff ruff check src tests examples
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - name: Run pytest
+        run: uv run --extra dev pytest -v
+      - name: Smoke test CLI & examples
+        run: |
+          python3 skills/spec-author/scripts/lint_spec.py examples/cloudpulse-billing/requirements_fixed.md
+          uv run ar-verify-spec verify examples/park-admission/spec_model.json --check-determinism
+          uv run ar-verify-spec verify examples/cloudpulse-billing/spec_model_fixed.json --check-determinism
+          uv run ar-verify-claim examples/park-admission/spec_model.json examples/park-admission/translations_senior_35_40.json --threshold 1.0 > /tmp/park_claim.json || true
+          python3 -c 'import json; d = json.load(open("/tmp/park_claim.json")); assert d["aggregate_verdict"] == "SATISFIABLE", d'
+          uv run ar-test-conformance generate examples/park-admission/spec_model.json -o /tmp/park_vectors.json
+          uv run ar-test-conformance check-results examples/park-admission/spec_model.json /tmp/park_vectors.json
+          uv run ar-test-conformance generate examples/cloudpulse-billing/spec_model_fixed.json -o /tmp/cp_vectors.json
+          python3 examples/cloudpulse-billing/billing_engine.py /tmp/cp_vectors.json -o /tmp/cp_fixed.json
+          uv run ar-test-conformance check-results examples/cloudpulse-billing/spec_model_fixed.json /tmp/cp_fixed.json
