@@ -5,21 +5,57 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ar-spec"
 version = "0.1.0"
-description = "Neurosymbolic Automated Reasoning engine and Agent Skills for software specifications (EARS/INCOSE + Z3 + ARc PMC/AV)"
+description = "Neurosymbolic Automated Reasoning engine and Agent Skills for software specifications (EARS/INCOSE + Z3 + ARc PMC/AV + Conformance Testing)"
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Huan Wang", email = "fredwanghuan@gmail.com" },
+]
 requires-python = ">=3.11"
+keywords = [
+    "automated-reasoning",
+    "formal-verification",
+    "z3",
+    "smt",
+    "neurosymbolic",
+    "agent-skills",
+    "specifications",
+    "ears",
+    "conformance-testing",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "z3-solver>=4.13.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/fredwangwang/ar-spec"
+Repository = "https://github.com/fredwangwang/ar-spec"
+Issues = "https://github.com/fredwangwang/ar-spec/issues"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",
+    "ruff>=0.8.0",
 ]
 
 [project.scripts]
 ar-verify-spec = "ar_spec.cli_verify_spec:main"
 ar-verify-claim = "ar_spec.cli_verify_claim:main"
+ar-test-conformance = "ar_spec.cli_test_conformance:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -27,3 +63,11 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]
